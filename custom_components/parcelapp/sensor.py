@@ -90,38 +90,23 @@ class RecentShipment(CoordinatorEntity, SensorEntity):
         elif parcel_api_data["deliveries"]:
             data = parcel_api_data["deliveries"]
             carrier_codes = parcel_api_data["carrier_codes"]
-            try:
-                description = data[0]["description"]
-            except KeyError:
-                description = "No description"
-            try:
-                tracking_number = data[0]["tracking_number"]
-            except KeyError:
-                tracking_number = "Unknown"
-            try:
-                date_expected_raw = data[0]["date_expected"]
-                date_expected = dateparse(date_expected_raw)
-            except KeyError:
-                date_expected = "Unknown"
-            try:
-                event_date_raw = data[0]["events"][0]["date"]
-                event_date = dateparse(event_date_raw)
-            except KeyError:
+            description = data[0].get("description", "No description")
+            tracking_number = data[0].get("tracking_number", "Unknown")
+            date_expected_raw = data[0].get("date_expected")
+            date_expected = dateparse(date_expected_raw) if date_expected_raw else "Unknown"
+            events = data[0].get("events", [])
+            if events:
+                event_date_raw = events[0].get("date")
+                event_date = dateparse(event_date_raw) if event_date_raw else "Unknown"
+                event_location = events[0].get("location", "Unknown")
+            else:
                 event_date = "Unknown"
-            try:
-                event_location = data[0]["events"][0]["location"]
-            except KeyError:
                 event_location = "Unknown"
-            try:
-                status = DELIVERY_STATUS_CODES[data[0]["status_code"]]
-                self._attr_state = status
-            except:
-                status = "Unknown"
-                self._attr_state = status
-            try:
-                carrier = carrier_codes[data[0]["carrier_code"]]
-            except KeyError:
-                carrier = "Unknown"
+            status_code = data[0].get("status_code")
+            status = DELIVERY_STATUS_CODES.get(status_code, "Unknown") if status_code is not None else "Unknown"
+            self._attr_state = status
+            carrier_code = data[0].get("carrier_code")
+            carrier = carrier_codes.get(carrier_code, "Unknown") if carrier_code else "Unknown"
             attributes = {
                 "full_description": description,
                 "tracking_number": tracking_number,
@@ -195,57 +180,31 @@ class ActiveShipment(CoordinatorEntity, SensorEntity):
                 tracking_number = item["tracking_number"]
                 # These are the optional properties
                 # Events _should_ be present
-                try:
-                    events = item["events"]
-                except KeyError:
-                    events = "None"
-                # Extra information is rarely present, so don't raise a KeyError
-                try:
-                    extra_information = item["extra_information"]
-                except:
-                    extra_information = None
+                events = item.get("events", [])
+                # Extra information is rarely present
+                extra_information = item.get("extra_information")
                 # We try to parse the dates for use later
                 # If the status code is 0 or 3, or if there is otherwise no date expected, we will have to try to recreate the eta/delivery date
-                # If the status code is 0 or 3, or if there is otherwise no date expected, we will have to try to recreate the eta/delivery date
                 if "date_expected" not in item:
-                    if (status_code in [0,3]):
-                        try:
-                            # Take the latest event date that _should_ be delivery/eta
-                            date_expected_raw = events[0]["date"]
-                        except:
-                            date_expected_raw = None
+                    if status_code in [0, 3] and events:
+                        # Take the latest event date that _should_ be delivery/eta
+                        date_expected_raw = events[0].get("date")
                     else:
                         date_expected_raw = None
                 else:
-                    date_expected_raw = item["date_expected"]
-                try:                    
-                    date_expected = dateparse(date_expected_raw)
-                except KeyError:
-                    date_expected = None
+                    date_expected_raw = item.get("date_expected")
+                date_expected = dateparse(date_expected_raw) if date_expected_raw else None
+                date_expected_end_raw = item.get("date_expected_end")
+                date_expected_end = dateparse(date_expected_end_raw) if date_expected_end_raw else None
+                timestamp_expected_raw = item.get("timestamp_expected")
                 try:
-                    date_expected_end_raw = item["date_expected_end"]
-                    date_expected_end = dateparse(date_expected_end_raw)
-                except KeyError:
-                    date_expected_end = None
-                try:
-                    timestamp_expected_raw = item["timestamp_expected"]
-                    try:
-                        timestamp_expected = datetime.fromtimestamp(
-                            timestamp_expected_raw
-                        )
-                    except KeyError:
-                        timestamp_expected = None
-                except:
+                    timestamp_expected = datetime.fromtimestamp(timestamp_expected_raw) if timestamp_expected_raw else None
+                except (OSError, OverflowError, ValueError):
                     timestamp_expected = None
+                timestamp_expected_end_raw = item.get("timestamp_expected_end")
                 try:
-                    timestamp_expected_end_raw = item["timestamp_expected_end"]
-                    try:
-                        timestamp_expected_end = datetime.fromtimestamp(
-                            timestamp_expected_end_raw
-                        )
-                    except KeyError:
-                        timestamp_expected_end = None
-                except:
+                    timestamp_expected_end = datetime.fromtimestamp(timestamp_expected_end_raw) if timestamp_expected_end_raw else None
+                except (OSError, OverflowError, ValueError):
                     timestamp_expected_end = None
                 new_shipment = Shipment(
                     carrier_code=carrier_code,
@@ -330,54 +289,29 @@ class ActiveShipment(CoordinatorEntity, SensorEntity):
                     verbose = str(len(active_shipments)) + " active parcels"
             else:
                 verbose = "No parcels for now.."
-            try:
-                description = next_traceable_shipment.description
-            except KeyError:
-                description = "No description"
-            try:
-                tracking_number = next_traceable_shipment.tracking_number
-            except KeyError:
-                tracking_number = "Unknown"
+            description = getattr(next_traceable_shipment, "description", "No description")
+            tracking_number = getattr(next_traceable_shipment, "tracking_number", "Unknown")
             # This would've been caught earlier, but for consistency
-            try:
-                date_expected = next_traceable_shipment.date_expected
-            except KeyError:
-                date_expected = "Unknown"
+            date_expected = getattr(next_traceable_shipment, "date_expected", "Unknown")
             # Catch the error codes before returning the days_until_delivery
             if days_until_next_delivery < 0:
                 days_until_next_delivery = RETURN_CODES[days_until_next_delivery]
             # Retrieve further details of the next shipment if they exist
             next_traceable_shipment_events = next_traceable_shipment.events
-            if len(next_traceable_shipment_events) > 0:
-                try:
-                    event = next_traceable_shipment.events[0]["event"]
-                except KeyError:
-                    event = "Unknown"
-                try:
-                    event_date_raw = next_traceable_shipment.events[0]["date"]
-                    event_date = dateparse(event_date_raw)
-                except KeyError:
-                    event_date = "Unknown"
-                try:
-                    event_location = next_traceable_shipment.events[0]["location"]
-                except KeyError:
-                    event_location = "Unknown"
+            if next_traceable_shipment_events:
+                first_event = next_traceable_shipment_events[0]
+                event = first_event.get("event", "Unknown")
+                event_date_raw = first_event.get("date")
+                event_date = dateparse(event_date_raw) if event_date_raw else "Unknown"
+                event_location = first_event.get("location", "Unknown")
             else:
                 event = "Unknown"
                 event_date = "Unknown"
                 event_location = "Unknown"
-            try:
-                next_delivery_status = DELIVERY_STATUS_CODES[
-                    next_traceable_shipment.status_code
-                ]
-            except:
-                next_delivery_status = "Unknown"
-            try:
-                next_delivery_carrier = carrier_codes[
-                    next_traceable_shipment.carrier_code
-                ]
-            except KeyError:
-                next_delivery_carrier = "Unknown"
+            status_code = getattr(next_traceable_shipment, "status_code", None)
+            next_delivery_status = DELIVERY_STATUS_CODES.get(status_code, "Unknown") if status_code is not None else "Unknown"
+            carrier_code = getattr(next_traceable_shipment, "carrier_code", None)
+            next_delivery_carrier = carrier_codes.get(carrier_code, "Unknown") if carrier_code else "Unknown"
             delivered_today = len(delivered_today_shipments)
           # Set the attributes
             self._attr_state = verbose
@@ -451,21 +385,12 @@ class CollectionShipment(CoordinatorEntity, SensorEntity):
                 tracking_number = item["tracking_number"]
                 # These are the optional properties
                 # Events _should_ be present
-                try:
-                    events = item["events"]
-                except KeyError:
-                    events = "None"
+                events = item.get("events", [])
                 # The collection location _should_ be the location in the latest event
-                try:
-                    location = events[0]["location"]
-                except:
-                    location = "Unknown"
+                location = events[0].get("location", "Unknown") if events else "Unknown"
                 # The collection date/time _should_ be the date in the latest event
                 # For this version this will only return the datetime as given by the carrier
-                try:
-                    delivered = events[0]["date"]
-                except:
-                    delivered = "Unknown"
+                delivered = events[0].get("date", "Unknown") if events else "Unknown"
                 if status_code == 3:
                     new_shipment = {
                         "description": description,
